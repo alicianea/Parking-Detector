@@ -1,83 +1,171 @@
 # Parking Detector
 
-Parking Detector aims to improve parking occupancy detection when an
-individual space is hard to classify. For example, part of a vehicle in a
-neighboring space can appear inside a vacant space’s image crop and make
-that space look occupied.
+Parking Detector classifies predefined parking spaces as **vacant or occupied** in fixed-camera images and video. The project investigates how slot geometry and information from nearby spaces can improve a MobileNetV2 classifier that normally examines each space independently.
 
-The project builds on a MobileNetV2 baseline that classifies each marked
-space independently in fixed-camera images from CNR-EXT. A graph neural
-network (GNN) refines those predictions using visual clues from nearby
-spaces in the same frame. We compare the baseline, a refinement model
-that uses slot geometry, and the GNN on the same held-out spaces to
-measure how much neighbor information helps.
+Ambiguous crops can contain shadows, reflections, trees, or part of a neighboring vehicle. We add a learned refinement model to address this challenge and compare three approaches on the same labeled full-frame crops. The goal is to measure the benefit of spatial context, rather than assume that adding a GNN always helps.
 
-## Project layout
+## How it works
 
-Run the commands below from the repository root. Set up the
-[CNR-EXT dataset](https://cnrpark.it/) and the provided checkpoints like this:
+1. **Define the spaces.** A camera CSV supplies each parking space's coordinates. CNR-EXT provides these annotations; for a new fixed camera, use the click-to-mark tool.
+2. **Extract the crops.** The detector crops the marked spaces and applies its preprocessing. Polygon annotations describe angled spaces more closely than rectangles.
+3. **Run MobileNetV2.** The CNN produces a visual feature vector and two class scores for each space. The class mapping is `free=0`, `busy=1`.
+4. **Encode geometry.** Each slot receives its normalized `x`, `y`, `width`, and `height`. Normalizing by the image dimensions expresses geometry relative to the frame.
+5. **Refine using a graph.** Each valid marked slot becomes a node. The GNN selects up to four nearest neighbors using normalized center distances. Learned messages combine neighboring-slot features with relative offsets and size ratios; their average provides context for the target slot.
+6. **Update the scores.** A learned residual correction is added to MobileNetV2's original scores. The final class is displayed as an occupancy label.
+
+The GNN does not assume that neighboring spaces have the same occupancy. It learns when their visual and spatial information is useful. Its output layer starts with a zero correction, so refinement initially preserves the baseline scores.
+
+| Approach | Information available to the refinement model |
+| --- | --- |
+| MobileNetV2 baseline | Each slot's image crop, classified independently |
+| Geometry-only refinement | The slot's CNN features, baseline scores, and geometry; no neighbor messages |
+| Geometry + GNN refinement | The same inputs plus messages from nearby marked slots |
+
+**Manual marking and GNN reasoning serve different roles.** Marking identifies the spaces to analyze; the GNN exchanges information between those marked spaces. With three marked slots, each can use the other two. Unmarked spaces are not graph nodes, even when visible in the image.
+
+During video playback, the system reclassifies the marked spaces at a configurable frame interval and keeps the latest labels visible between updates. This is repeated occupancy classification; it does not track individual vehicles or learn from the video during playback. Camera movement requires updated annotations.
+
+## Results and interpretation
+
+The following results were reported for the same CNR-EXT full-frame test evaluation: **896 frames and 31,825 labeled slots**.
+
+| Method | Accuracy | Occupied-class F1 |
+| --- | ---: | ---: |
+| MobileNetV2 baseline | 94.03% | 94.95% |
+| MobileNetV2 + geometry-only refinement | 98.40% | 98.61% |
+| MobileNetV2 + geometry + GNN | 98.88% | 99.03% |
+
+The geometry-only refinement improved accuracy by **4.37 percentage points** over the baseline. The GNN added **0.48 percentage points** over geometry-only. Most of the measured gain therefore came from the geometry-based refinement approach, with neighbor messages providing a smaller additional benefit.
+
+The geometry-only variant also adds a trained refinement head. These experiments do not isolate geometry's contribution from the effect of that extra head; a head trained without geometry would provide another useful comparison. The reported runs also do not establish statistical significance across training seeds.
+
+`evaluate.py` evaluates pre-cropped patch images. Its scores, including separate fast-baseline experiments, should not be substituted for the full-frame baseline in this table. Crop pipelines and checkpoints must match for a fair comparison.
+
+## Files and dataset layout
+
+Run commands from the repository root. Preserve the dataset archive's date and camera subfolders.
 
 ```text
 parking-detector/
-├── README.md
-├── main.py                      # Run the detector on one image
-├── parking_dataset.py           # Load labeled parking-space crops
-├── train.py                     # Train the MobileNetV2 baseline
-├── slot_context.py              # Define the GNN and load its checkpoint
-├── train_context.py             # Train or evaluate the refinement models
-├── evaluate.py                  # Evaluate MobileNetV2 on pre-cropped images
-├── models/
-│   ├── parking_classifier.pth   # Matching MobileNetV2 baseline
-│   ├── slot_context.pth         # GNN refinement
-│   └── slot_geometry.pth        # Refinement without neighbor messages
-├── dataset/
-│   ├── CNR-EXT-Patches-150x150/
-│   │   ├── LABELS/
-│   │   │   ├── train.txt
-│   │   │   ├── val.txt
-│   │   │   └── test.txt
-│   │   └── PATCHES/             # Needed for train.py and evaluate.py
-│   └── CNR-EXT_FULL_IMAGE_1000x750/
-│       ├── camera1.csv … camera9.csv
-│       └── FULL_IMAGE_1000x750/
-│           ├── SUNNY/
-│           ├── OVERCAST/
-│           └── RAINY/
-└── output/                      # Created by the scripts below
+    README.md
+    app.py                         # Tkinter launcher
+    main.py                        # Image inference and shared crop/model utilities
+    compare.py                     # Baseline/GNN comparison and presentation examples
+    video.py                       # Occupancy updates during video playback
+    mark_spaces.py                 # Click four corners per space; save a camera CSV
+    parking_dataset.py             # PyTorch Dataset for labeled patch images
+    train.py                       # Train the MobileNetV2 baseline
+    slot_context.py                # Geometry encoding, GNN, checkpoint validation
+    train_context.py               # Train/evaluate geometry-only and GNN refinement
+    evaluate.py                    # Evaluate the baseline on pre-cropped patches
+    models/
+        parking_classifier.pth     # Example baseline name; main.MODEL_PATH is authoritative
+        slot_geometry.pth          # Refinement trained with neighbors=0
+        slot_context.pth           # Refinement trained with neighbor messages
+    dataset/
+        CNR-EXT-Patches-150x150/
+            LABELS/
+                train.txt
+                val.txt
+                test.txt
+            PATCHES/               # Keep paths referenced by the label lists
+        CNR-EXT_FULL_IMAGE_1000x750/
+            camera1.csv ... camera9.csv
+            FULL_IMAGE_1000x750/
+                SUNNY/
+                OVERCAST/
+                RAINY/
+    output/                        # Saved images, reports, and evaluation subsets
 ```
 
-Keep the archive’s date and camera subfolders under each weather folder.
-Install PyTorch, torchvision, Pillow, and the desktop OpenCV package in your
-Python environment if they are missing:
+The two dataset downloads have different purposes:
+
+- **Patches and label lists** provide individual-space training images and their occupancy labels. `ParkingDataset` resolves these paths, loads images, applies transforms, and returns image/label pairs to PyTorch.
+- **Full images and camera CSVs** provide all spaces in one frame, enabling graph construction. `train_context.py` matches the patch label filenames to full frames and slot IDs. Full-frame evaluation needs the label lists but does not need the patch image files themselves.
+
+CNR camera CSVs use a 2592 × 1944 reference coordinate system. The detector scales them to the loaded image dimensions. The supplied marking tool saves annotations in the same convention, including polygon corners. Pair every image or video with a CSV for that exact view and framing.
+
+## Setup
+
+Use a Python environment with PyTorch, torchvision, Pillow, NumPy, and desktop OpenCV. No retraining is needed when compatible checkpoints are available.
 
 ```powershell
-python -m pip install torch torchvision pillow opencv-python
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install torch torchvision pillow numpy opencv-python
 ```
 
-**You can run the demo and weather evaluation without retraining.** Keep the
-provided `parking_classifier.pth` paired with the two refinement checkpoints.
-Each refinement checkpoint verifies the exact MobileNetV2 file it was trained
-against. If you have `parking_classifier_fast.pth`, it is a separate baseline
-experiment.
+These are basic environment setup commands, not a pinned reproducibility specification. Use a Python/package combination supported on your machine. A CUDA-capable PyTorch installation can accelerate inference on a supported NVIDIA GPU; the scripts otherwise use the CPU. The UI requires Tkinter and a desktop session, and OpenCV windows require the desktop package rather than a headless installation.
 
-## Run the image demo
+Keep the **exact baseline file used to train the refinement heads**. `main.py`'s `MODEL_PATH` determines which baseline is loaded; check this setting if your file is named `parking_classifier_fast.pth`. Each context checkpoint checks the baseline's SHA-256 digest. Renaming a file does not change its weights, but replacing it with a newly trained baseline breaks compatibility. Both refinement checkpoints must match the baseline used in a comparison.
+
+## Start the desktop UI
+
+Place `app.py` beside the other scripts and run it in the same environment:
 
 ```powershell
-python main.py --context models/slot_context.pth
+python app.py
 ```
 
-The annotated image is saved to `output/parking_detection.jpg`. To select a
-different frame, add `--image "path/to/frame.jpg" --camera-csv "path/to/camera1.csv"`
-and choose the CSV for the frame’s camera. Add `--no-display` to save the result
-without opening a window.
+Choose an image or video, its parking-space CSV, and `models/slot_context.pth`. Then select **Detect image**, **Compare models**, or **Play video**. **Mark spaces** uses the selected reference image and saves a new CSV, which the launcher selects automatically. **Stop** ends the active run. Script output and errors appear in the log panel.
 
-## Compare predictions side by side
+The launcher starts the existing scripts in separate processes. Results appear in OpenCV windows, and the model loads for each new run. The UI's comparison button runs the baseline-versus-GNN image comparison; use the command below for automated geometry-only/GNN presentation examples.
 
-From the repository root, run this example on rainy Camera 1 frame:
+## Run an image or comparison
 
-`python compare.py --image "dataset/CNR-EXT_FULL_IMAGE_1000x750/FULL_IMAGE_1000x750/RAINY/2016-01-08/camera1/2016-01-08_0919.jpg" --camera-csv "dataset/CNR-EXT_FULL_IMAGE_1000x750/camera1.csv" --labels "dataset\CNR-EXT-Patches-150x150\LABELS\train.txt"`
+Use explicit paths to select your image and its camera CSV:
 
-The left panel will show MobileNetV2 predictions, and the right panel will show MobileNetV2 + GNN predictions. The comparison image is saved to output/parking_comparison.jpg. Add `--no-display` to save it without opening a window. To try a different frame, pass the image path and the CSV for that frame's camera.
+```powershell
+python main.py --context models/slot_context.pth --image "dataset/CNR-EXT_FULL_IMAGE_1000x750/FULL_IMAGE_1000x750/RAINY/2016-01-08/camera1/2016-01-08_0919.jpg" --camera-csv "dataset/CNR-EXT_FULL_IMAGE_1000x750/camera1.csv"
+
+python compare.py --image "dataset/CNR-EXT_FULL_IMAGE_1000x750/FULL_IMAGE_1000x750/RAINY/2016-01-08/camera1/2016-01-08_0919.jpg" --camera-csv "dataset/CNR-EXT_FULL_IMAGE_1000x750/camera1.csv"
+```
+
+`main.py` saves `output/parking_detection.jpg`. `compare.py` saves `output/parking_comparison.jpg`, with MobileNetV2 on the left and geometry + GNN refinement on the right. Red means occupied and green means vacant. The comparison highlights disagreements; those are prediction changes, not automatically corrections. Matching labels from `test.txt` are needed to determine correctness. External images usually have no matching CNR ground truth.
+
+Add `--no-display` to either command to save without opening a window. Comparison also accepts `--output path/to/result.jpg` and `--labels path/to/labels.txt`. Quote paths containing spaces. Adjust the example filename to one actually present in your download.
+
+## Mark a new camera view and run video
+
+Save a reference frame from a fixed-camera video, then mark each space's four corners in order around its boundary:
+
+```powershell
+python mark_spaces.py --image "dataset/custom/reference.jpg" --output "dataset/custom/parking_spaces.csv"
+```
+
+Click four corners per space, press **U** to undo, **S** to save, or **Esc** to cancel. Choose a new CSV filename; the tool does not overwrite existing files. A space can be marked while occupied if its boundary can be identified accurately.
+
+Use the same camera view and framing for the video:
+
+```powershell
+python video.py --video "dataset/custom/parking.mp4" --camera-csv "dataset/custom/parking_spaces.csv" --context models/slot_context.pth --every 5
+```
+
+`--every 5` updates predictions every fifth frame. Smaller intervals perform inference more often and require more computation. Press **Q** or **Esc** in the video window to exit. Video uses the combined model; it is not a side-by-side baseline comparison. Yellow labels in the supplied video script indicate uncertain predictions under its confidence rule, not a third trained occupancy class.
+
+Processing speed depends on hardware, video size, and the prediction interval. Measure FPS before making a real-time performance claim. Successful playback does not establish accuracy on that parking lot.
+
+## Generate presentation examples
+
+Search labeled test frames for both a geometry-only error corrected by the GNN and a new GNN error on a slot geometry-only classified correctly:
+
+```powershell
+python compare.py --find-examples --image-root "dataset/CNR-EXT_FULL_IMAGE_1000x750/FULL_IMAGE_1000x750" --camera-csvs "dataset/CNR-EXT_FULL_IMAGE_1000x750"
+```
+
+The default search uses `LABELS/test.txt`, `models/slot_geometry.pth`, and `models/slot_context.pth`. Set `--geometry-checkpoint`, `--context`, or `--labels` to use different files. `--examples-per-type 3` requests more examples; `--max-frames 100` limits the search. The default stops when one of each is found or the label list ends. It reports when a requested case was not found.
+
+Outputs are saved under `output/presentation_examples`:
+
+| Output | Meaning |
+| --- | --- |
+| `gnn_fixes_geometry_01.jpg` | Geometry-only is wrong and GNN is correct for the highlighted labeled slot |
+| `gnn_introduces_error_01.jpg` | Geometry-only is correct and GNN is wrong |
+| `examples.json` | Source frames, slot IDs, actual labels, predictions, and files saved in that run |
+
+These are illustrative cases, not aggregate performance estimates or proof of why a particular prediction changed. Consult the report for the current run, especially when reusing an output folder.
+
+To explain neighbor context, show a selected target connected to the nearest marked slots used by the model. A manually annotated diagram is conceptual unless those connections were verified from the normalized slot coordinates. This implementation averages learned messages and does not output attention weights or a per-neighbor influence ranking. A video demo shows the application's behavior but does not identify which neighbor caused an error.
 
 ## Evaluate by weather
 
@@ -88,7 +176,7 @@ full image, so you can skip extracting `PATCHES/` for this task.
 Check the dataset paths and slot IDs before running inference:
 
 ```powershell
-python train_context.py --check-data
+python train_context.py --check-data --images "dataset/CNR-EXT_FULL_IMAGE_1000x750/FULL_IMAGE_1000x750" --camera-csvs "dataset/CNR-EXT_FULL_IMAGE_1000x750"
 ```
 
 ### Create the test subsets
@@ -118,14 +206,17 @@ foreach ($weather in $conditions) {
 Run the GNN and the geometry-only checkpoint on each subset in the same PowerShell session.
 
 ```powershell
+$images = "dataset/CNR-EXT_FULL_IMAGE_1000x750/FULL_IMAGE_1000x750"
+$cameraCsvs = "dataset/CNR-EXT_FULL_IMAGE_1000x750"
+
 foreach ($weather in $conditions) {
     $subset = Join-Path $subsetDir "$weather.txt"
     Write-Host "`n$weather - GNN"
-    python train_context.py --evaluate --checkpoint models/slot_context.pth --subset $subset
+    python train_context.py --evaluate --checkpoint models/slot_context.pth --subset $subset --images $images --camera-csvs $cameraCsvs
     if ($LASTEXITCODE -ne 0) { throw "GNN evaluation failed for $weather" }
 
     Write-Host "`n$weather - geometry only"
-    python train_context.py --evaluate --checkpoint models/slot_geometry.pth --subset $subset
+    python train_context.py --evaluate --checkpoint models/slot_geometry.pth --subset $subset --images $images --camera-csvs $cameraCsvs
     if ($LASTEXITCODE -ne 0) { throw "Geometry-only evaluation failed for $weather" }
 }
 ```
@@ -155,54 +246,47 @@ scores so readers can see how much data each condition represents.
 
 ## Training and full-test evaluation
 
-`train.py` trains MobileNetV2. `train_context.py` uses a frozen MobileNetV2
-checkpoint and caches full-frame crop features before training the refinement
-head. Keep a new baseline and the heads trained against it together when
-running a separate experiment.
+`train.py` trains the MobileNetV2 baseline from labeled patches. In the fast-training version, the default frozen backbone allows features to be cached once and the classifier to be trained on cached vectors. Fine-tuning selected backbone blocks requires recomputing features during training.
 
-To evaluate the provided checkpoints on the entire held-out test split:
+`train_context.py` loads the existing baseline in evaluation mode, caches its features and scores from full-frame crops, and trains only the refinement head. All valid slots can supply context, but only labeled slots contribute to loss and metrics. Frame splits are checked to prevent the exact same frame from appearing in multiple splits.
+
+To train the refinement variants, first confirm `main.MODEL_PATH` points to the intended baseline. These commands write checkpoints, so preserve any existing experiment files before training:
 
 ```powershell
-python train_context.py --evaluate --checkpoint models/slot_context.pth
-python train_context.py --evaluate --checkpoint models/slot_geometry.pth
+python train_context.py --neighbors 4 --checkpoint models/slot_context.pth --images "dataset/CNR-EXT_FULL_IMAGE_1000x750/FULL_IMAGE_1000x750" --camera-csvs "dataset/CNR-EXT_FULL_IMAGE_1000x750"
+python train_context.py --neighbors 0 --checkpoint models/slot_geometry.pth --images "dataset/CNR-EXT_FULL_IMAGE_1000x750/FULL_IMAGE_1000x750" --camera-csvs "dataset/CNR-EXT_FULL_IMAGE_1000x750"
 ```
 
+Evaluate the paired checkpoints on the same full-frame test split:
 
-## Generate the final evaluation report
-
-Use the official CNR-EXT patch archive for the three `LABELS` lists and
-the full-image archive for the frames and camera CSVs. Place them in the
-layout above. The final benchmark does not need the actual patch JPEGs.
-[Official CNRPark+EXT dataset](http://cnrpark.it/)
-
-```bash
-python train_context.py --check-data
-python evaluate_report.py --output output/held_out_report
+```powershell
+python train_context.py --evaluate --checkpoint models/slot_context.pth --images "dataset/CNR-EXT_FULL_IMAGE_1000x750/FULL_IMAGE_1000x750" --camera-csvs "dataset/CNR-EXT_FULL_IMAGE_1000x750"
+python train_context.py --evaluate --checkpoint models/slot_geometry.pth --images "dataset/CNR-EXT_FULL_IMAGE_1000x750/FULL_IMAGE_1000x750" --camera-csvs "dataset/CNR-EXT_FULL_IMAGE_1000x750"
 ```
 
-The report command evaluates the same slots with the bundled MobileNetV2,
-geometry-only head, and four-neighbor GNN. It reads the weights without
-training and requires a new output directory for each run. On Apple
-Silicon with PyTorch MPS available, add `--encoder-device mps` to run
-MobileNetV2 on the GPU. The refinement heads use the detector's default
-device.
+Both runs print baseline and refined accuracy, occupied-class F1, and TN/FP/FN/TP. To evaluate a manually tagged occlusion subset, add `--subset path/to/occluded_test.txt` using rows copied from `test.txt`. The graph still includes all valid marked slots in those selected frames.
 
-- `results.md` contains the full-test and weather comparison.
-- `metrics.csv` includes frame counts, slot counts, accuracy and occupied
-  F1 as fractions, and TN, FP, FN, and TP for each model.
-- `predictions.csv` records the ground truth and all three predictions
-  for each labeled slot, with 0 for vacant and 1 for occupied.
-- `gnn_changes.csv` counts corrected and new errors against each simpler
-  model. A slot can count in both comparisons.
-- `examples.csv` identifies the first matching slot for each observed
-  category in frame-path and numeric slot order. The matching PNGs show
-  the original frame and an annotated copy with the target and predictions.
-  `gnn_neighbors.png` shows the incoming neighbors for the first saved case.
-- `manifest.json` records the command, environment, and hashes of the
-  checkpoints, label lists, and used camera layouts. Its presence marks
-  a completed run.
+## Limitations and next steps
 
-The scores use argmax and include all labeled test slots. Treat examples
-as illustrations of the measured errors. Claims about occlusion or
-generalization to new cameras require a separate evaluation designed
-for those questions.
+- Slot coordinates must be provided; the system does not discover parking-space boundaries automatically.
+- New camera angles, snow, puddles, shadows, compression, and different lot surfaces can change the input distribution and reduce accuracy. Clear-looking footage is not guaranteed to match training conditions.
+- Neighbor messages can correct errors or introduce new ones. Sparse manual annotations change which neighbors are available compared with training.
+- Aggregate test accuracy does not establish an improvement specifically for occlusion. That requires a labeled occlusion evaluation.
+- Rejecting identical frames across splits does not by itself prove generalization across cameras, parking lots, or nearby times. Those require appropriate held-out splits.
+- Video predictions may flicker. Temporal smoothing and evaluation on labeled video would be useful extensions, along with unseen-lot testing and repeated training runs.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Image cannot be opened | Confirm the exact filename and folders; some timestamps use a dot, such as `09.19`, rather than `0919`. |
+| Camera CSV not found | CNR camera CSVs normally sit outside `FULL_IMAGE_1000x750`, beside that folder. |
+| Baseline/checkpoint mismatch | Restore the exact baseline used to train the selected context checkpoint; check `main.MODEL_PATH`. |
+| No ground-truth labels found | Use a labeled CNR test frame and the correct image root. New custom images have no automatic ground truth. |
+| Unrecognized `--find-examples` | Use the extended `compare.py` that includes presentation-example search. |
+| UI or OpenCV window cannot open | Run in a desktop environment with Tkinter and desktop OpenCV installed in the Python environment launching the app. |
+| Incorrect custom-video predictions | Inspect the crops and polygon alignment, verify camera framing, and assess domain differences before deciding to retrain. |
+
+## Dataset and model acknowledgments
+
+The project uses CNRPark+EXT data and a torchvision MobileNetV2 backbone. Obtain the dataset from its authors and follow its usage and citation requirements. MobileNetV2 is the existing CNN architecture; this project's contribution is the parking application, learned refinement comparisons, and supporting demo/evaluation tools.
