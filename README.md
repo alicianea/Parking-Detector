@@ -228,22 +228,6 @@ coordinates. The GNN checkpoint also uses nearby spaces. Use the
 `train_context.py` MobileNetV2 results for this comparison. The standalone
 `evaluate.py` reads pre-cropped test images, which can produce different scores.
 
-### Report the results
-
-Fill in the number of matched frames, labeled slots, accuracy, and
-occupied-class F1 for each condition. Save the four confusion-matrix counts
-(TN, FP, FN, TP) for each model so you can see which errors changed.
-
-| Weather | Frames | Labeled slots | MobileNetV2 accuracy / F1 | Geometry-only accuracy / F1 | GNN accuracy / F1 |
-| --- | ---: | ---: | --- | --- | --- |
-| Sunny | | | | | |
-| Overcast | | | | | |
-| Rainy | | | | | |
-
-Compare the GNN with the geometry-only model within each weather condition to
-see where neighbor information helped. Report the sample counts alongside the
-scores so readers can see how much data each condition represents.
-
 ## Training and full-test evaluation
 
 `train.py` trains the MobileNetV2 baseline from labeled patches. In the fast-training version, the default frozen backbone allows features to be cached once and the classifier to be trained on cached vectors. Fine-tuning selected backbone blocks requires recomputing features during training.
