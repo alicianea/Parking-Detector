@@ -1,0 +1,266 @@
+% CVPR 2022 Paper Template
+% based on the CVPR template provided by Ming-Ming Cheng (https://github.com/MCG-NKU/CVPR_Template)
+% modified and extended by Stefan Roth (stefan.roth@NOSPAMtu-darmstadt.de)
+
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+%%%%%%%%% PAPER TYPE  - PLEASE UPDATE FOR FINAL VERSION
+% \usepackage[review]{cvpr}      % To produce the REVIEW version
+%\usepackage{cvpr}              % To produce the CAMERA-READY version
+\usepackage[pagenumbers]{cvpr} % To force page numbers, e.g. for an arXiv version
+
+% Include other packages here, before hyperref.
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage[T1]{fontenc}
+
+
+% It is strongly recommended to use hyperref, especially for the review version.
+% hyperref with option pagebackref eases the reviewers' job.
+% Please disable hyperref *only* if you encounter grave issues, e.g. with the
+% file validation for the camera-ready version.
+%
+% If you comment hyperref and then uncomment it, you should delete
+% ReviewTempalte.aux before re-running LaTeX.
+% (Or just hit 'q' on the first LaTeX run, let it finish, and you
+%  should be clear).
+\usepackage[pagebackref,breaklinks,colorlinks]{hyperref}
+
+
+% Support for easy cross-referencing
+\usepackage[capitalize]{cleveref}
+\crefname{section}{Sec.}{Secs.}
+\Crefname{section}{Section}{Sections}
+\Crefname{table}{Table}{Tables}
+\crefname{table}{Tab.}{Tabs.}
+
+
+%%%%%%%%% PAPER ID  - PLEASE UPDATE
+\def\cvprPaperID{*****} % *** Enter the CVPR Paper ID here
+\def\confName{CVPR}
+\def\confYear{2022}
+
+\title{Parking Occupancy Classification\\under varying Environmental Conditions}
+\author{Srikar Kavali | Alicia Nea | Yezan Smadi | Youngjun Ryoo\\[0.3em]
+The University of Texas at Dallas\\
+CS4391.001\\
+\today}
+
+\begin{document}
+\maketitle
+
+%%%%%%%%% ABSTRACT
+\begin{abstract}
+   Parking occupancy classification is an important component of intelligent parking management systems. However, conventional Convolutional Neural Network (CNN) approaches that classify these spaces independently can produce inaccurate predictions under certain visual conditions, such as varying camera perspectives or partial occlusion. 
+   This project proposes a hybrid framework that combines MobileNetV2 with geometric features and a Graph Neural Network (GNN) to incorporate spatial relationships between neighboring parking spaces. MobileNetV2 serves as a visual feature extractor, while the GNN aggregates contextual information to refine individual occupancy predictions. The proposed framework is evaluated using the CNRPark+EXT dataset through a comparison of three configurations: baseline MobileNetV2, MobileNetV2 with geometric features, and MobileNetV2 with geometric features and graph-based reasoning. 
+   Experimental results show that incorporating spatial context improves full-image parking occupancy classification accuracy from 94.03\% to 98.88\%. Qualitative demonstrations using images and video further illustrate the capabilities and limitations of the proposed approach. These findings suggest that combining local visual features with spatial context can improve parking occupancy classification without requiring a larger visual backbone.
+\end{abstract}
+
+%%%%%%%%% BODY TEXT
+\section{Introduction}
+\label{sec:intro}
+
+%Write introduction here!
+
+
+%-------------------------------------------------------------------------
+\section{Related Work}
+
+%List/Describe any related works here!
+
+\section{Method}
+\label{sec:method}
+
+\subsection{Framework Overview}
+
+The framework consists of four primary components: parking space extraction and preprocessing, visual feature extraction using MobileNetV2, geometric feature representation, and graph-based occupancy refinement. Given an input image of a parking lot, individual parking spaces are extracted using predefined spatial annotations. Each extracted region is processed by MobileNetV2 to obtain visual features and initial occupancy predictions. These visual features are combined with geometric information to construct a graph representation of the parking lot. A Graph Neural Network (GNN) subsequently aggregates information from neighboring parking spaces and produces adjustments to the initial classification scores.
+The framework is designed as a modular extension of the baseline classifier, allowing the contributions of geometric information and graph-based reasoning to be evaluated independently without retraining the entire visual backbone.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[
+        width=\linewidth,
+        trim=18cm 2cm 17cm 1cm,
+        clip
+    ]{Framework.pdf}
+    \caption{Proposed framework combining MobileNetV2
+    features, geometric information, and graph-based
+    refinement.}
+    \label{fig:framework}
+\end{figure}
+ 
+\subsection{Parking Space Extraction and Preprocessing}
+
+The CNRPark+EXT dataset provides camera-specific annotations describing the location and dimensions of individual parking spaces. Each parking space is represented by a rectangular bounding box containing its horizontal position, vertical position, width, and height.
+Since the annotation coordinates correspond to images with an original resolution of 2592 × 1944 pixels, the coordinates are rescaled to match the resolution of the input image. This allows the same annotations to be applied to images with different resolutions while preserving the relative locations of the parking spaces. Given the original image dimensions $W_o$, $H_o$ and the input image dimensions W, H, the rescaled bounding box is defined as:
+\begin{equation}
+x'=x\frac{W}{W_o}, \quad
+y'=y\frac{H}{H_o}
+\end{equation}
+
+\begin{equation}
+w'=w\frac{W}{W_o}, \quad
+h'=h\frac{H}{H_o}
+\end{equation}
+Individual parking space regions are subsequently extracted from the full image. A centered cropping strategy is employed to reduce unnecessary background information and visual interference from adjacent parking spaces. Each extracted region is converted from BGR to RGB format, resized to 224 × 224 pixels, and normalized using the ImageNet mean and standard deviation.
+This ensures consistency between the images used during training and those processed during inference. Furthermore, the use of predefined spatial annotations allow parking spaces to be classified even when their painted boundaries are partially obscured or difficult to distinguish.
+
+\subsection{Baseline MobileNetV2}
+
+MobileNetV2 is employed as the baseline visual classifier due to its computational efficiency and relatively lightweight architecture. Its use of depthwise separable convolutions, inverted residual blocks, and linear bottlenecks reduces computational complexity compared to conventional convolutional architectures.
+Transfer learning is applied by initializing MobileNetV2 with weights pretrained on ImageNet. The original classification layer is replaced with a fully connected layer containing two output units corresponding to vacant and occupied parking spaces.
+Given an extracted parking space image, the convolutional backbone produces a visual feature representation that captures characteristics relevant to occupancy classification. These features are subsequently passed through the classification layer to generate two class logits. A softmax function converts the logits into class probabilities.
+Although MobileNetV2 provides an efficient approach to parking occupancy classification, the baseline architecture processes each parking space independently. Consequently, it does not explicitly consider the position of a parking space within the parking lot or the visual information available from neighboring spaces. This limitation motivates the incorporation of geometric features and graph-based spatial reasoning.
+
+\subsection{Geometric Feature Representation}
+\begin{figure}[t]
+    \centering
+    \includegraphics[
+        width=\linewidth,
+        trim=1cm 1cm 1cm 1cm,
+        clip
+    ]{Geometric.pdf}
+    \caption{Geometric representation of an individual parking space using bounding box coordinates, dimensions, and center position.}
+    \label{fig:framework}
+\end{figure}
+To supplement the visual information extracted by MobileNetV2, geometric features are incorporated into the representation of each parking space. These features describe the relative position, dimensions, and center coordinates of the corresponding bounding box.
+The center coordinates of a parking space are calculated as:
+\begin{equation}
+c_{x_i}=x_i+\frac{w_i}{2}, \quad
+c_{y_i}=y_i+\frac{h_i}{2}
+\end{equation}
+The geometric representation is normalized with respect to the input image dimensions to reduce dependence on image resolution:
+\begin{equation}
+\mathbf{g}_i =
+\left[
+\frac{x_i}{W},
+\frac{y_i}{H},
+\frac{w_i}{W},
+\frac{h_i}{H},
+\frac{c_{x_i}}{W},
+\frac{c_{y_i}}{H}
+\right]
+\end{equation}
+The resulting six-dimensional feature vector provides information about the spatial arrangement of the parking lot and the relative scale of individual parking spaces.
+Geometric information is particularly relevant when parking spaces are observed from different camera perspectives. Spaces located farther from the camera may occupy smaller image regions, while spaces closer to the camera may contain larger visual features. Incorporating geometric information allows the refinement model to account for such spatial variations.
+The normalized geometric features are concatenated with the visual features extracted by MobileNetV2 and projected into a 64-dimensional hidden representation. This combined representation forms the initial node features used by the graph-based refinement model:
+\begin{equation}
+\mathbf{h}_i =
+P([\mathbf{f}_i \Vert \mathbf{g}_i])
+\end{equation}
+ $P$ represents the learnable projection operation and $||$ denotes concatenation.
+
+\subsection{Graph Construction}
+
+To model spatial relationships between parking spaces, each parking lot image is represented as a graph. Individual parking spaces correspond to graph nodes, while edges represent spatial relationships between neighboring spaces.
+Graph connectivity is determined using the Euclidean distance between normalized parking space center coordinates:
+\begin{equation}
+d_{ij} =
+\sqrt{
+\left(\frac{c_{x_i}-c_{x_j}}{W}\right)^2
++
+\left(\frac{c_{y_i}-c_{y_j}}{H}\right)^2
+}
+\end{equation}
+The neighborhood of node $i$ is defined as the set of its $K$ nearest neighbors, where $K = 4$ in the proposed configuration, or fewer if insufficient nodes are available. 
+For each node, up to four nearest neighboring nodes are selected, excluding the node itself.
+In addition to identifying neighboring spaces, relative geometric information is incorporated into the graph edges. These edge features describe the horizontal and vertical displacement between neighboring parking spaces, as well as the relative differences in their bounding box dimensions.
+Unlike approaches that classify parking spaces independently, this graph representation allows information to be exchanged between spatially related regions. However, graph connectivity does not imply that neighboring spaces share the same occupancy status. Instead, the network learns how neighboring visual and geometric information can contribute to individual occupancy predictions.
+
+\subsection{Graph-Based Occupancy Refinement}
+\begin{figure}[t]
+    \centering
+    \includegraphics[
+        width=\linewidth,
+        trim=1cm 1cm 1cm 1cm,
+        clip
+    ]{GNN.pdf}
+    \caption{Illustration of a target parking space receiving contextual messages from its four nearest neighboring spaces.}
+    \label{fig:framework}
+\end{figure}
+The proposed GNN employs a message-passing mechanism to incorporate contextual information from neighboring parking spaces. Each node initially contains a representation derived from its visual and geometric features.
+During message passing, neighboring node representations are combined with their corresponding relative geometric features:
+\begin{equation}
+\mathbf{m}_{ij} =
+M([\mathbf{h}_j \Vert \mathbf{e}_{ij}])
+\end{equation}
+ $M$ represents the learnable message transformation and $e_{ij}$ represents the relative geometric edge features. These combined features are processed by a learnable message transformation layer to produce contextual messages.
+The messages received from neighboring nodes are aggregated using mean aggregation. This operation produces a contextual representation that summarizes the information available from surrounding parking spaces:
+\begin{equation}
+\mathbf{a}_i =
+\frac{1}{|\mathcal{N}(i)|}
+\sum_{j \in \mathcal{N}(i)} \mathbf{m}_{ij}
+\end{equation}
+For nodes without neighbors, the aggregated representation is set to zero.
+The aggregated contextual representation is concatenated with the original node representation and passed through a fully connected refinement network. The refinement network produces two output values representing adjustments to the original MobileNetV2 classification logits.
+Rather than replacing the baseline predictions entirely, the proposed framework employs residual refinement:
+\begin{equation}
+\Delta\mathbf{z}_i =
+R([\mathbf{h}_i \Vert \mathbf{a}_i])
+\end{equation}
+$R$ represents the refinement network.
+The predicted adjustments are added directly to the original classification logits, allowing the network to preserve useful visual information while incorporating additional spatial context:
+\begin{equation}
+\mathbf{z}_i^{final} =
+\mathbf{z}_i^{base} + \Delta\mathbf{z}_i
+\end{equation}
+The final layer of the refinement network is initialized with zero-valued weights and biases. Consequently, the initial predictions correspond to those of the baseline classifier before contextual training begins. During training, the refinement network learns adjustments that minimize classification errors.
+A geometry-only configuration is additionally implemented by disabling neighboring node connections. This configuration retains the geometric representation and residual refinement mechanism without incorporating messages from surrounding parking spaces. It provides an intermediate model for evaluating the contribution of graph-based reasoning independently from geometric information.
+ 
+\subsection{Training Strategy}
+
+The framework is trained in two stages. During the first stage, MobileNetV2 is trained using labeled parking space patches from the CNRPark+EXT dataset to distinguish vacant and occupied spaces.
+During the second stage, the trained MobileNetV2 model is used as a fixed visual backbone. Full parking lot images are associated with their corresponding parking space occupancy labels, allowing each image to be represented as a labeled graph.
+To reduce computational overhead, visual features and baseline classification logits are extracted and cached before training the contextual refinement network. Let $I_i$ represent the extracted image region corresponding to parking space $i$. The visual feature vector is obtained as:
+\begin{equation}
+\mathbf{f}_i = \phi_{\theta}(I_i)
+\end{equation}
+Where $\phi_{\theta}$ represents the MobileNetV2 feature extractor. 
+The baseline classification logits are:
+\begin{equation}
+\mathbf{z}_i^{base}
+= W_c\mathbf{f}_i + \mathbf{b}_c
+\end{equation}
+This eliminates the need to repeatedly process the same parking space images through MobileNetV2 during each training epoch.
+The contextual refinement network is trained using cross-entropy loss between the refined classification logits and the ground-truth occupancy labels:
+\begin{equation}
+\mathcal{L} =
+-\frac{1}{N}
+\sum_{i=1}^{N}
+\sum_{c=0}^{1}
+y_{ic}\log(p_{ic})
+\end{equation}
+$N$ is the number of labeled parking spaces, $y_{ic}$ is the ground-truth indicator for class c, and $p_{ic}$ is the predicted probability for class c. Class 0 represents vacant spaces, whereas Class 1 represents occupied spaces. 
+The Adam optimizer is employed to update the trainable parameters of the refinement network while the parameters of MobileNetV2 remain fixed.
+Training and validation are performed using frame-level graph representations, preserving the spatial relationships between parking spaces within each image. The model checkpoint achieving the best validation performance is retained for subsequent evaluation.
+
+\subsection{Image and Video Inference}
+
+The trained framework supports occupancy classification for both static images and video sequences. During image inference, parking space regions are extracted from the input image and processed through the visual backbone and contextual refinement network. The resulting occupancy predictions are displayed using color-coded bounding boxes, with green representing vacant spaces and red representing occupied spaces.
+For video-based inference, parking space locations can be manually defined before processing begins. These spatial annotations remain fixed throughout the video, allowing the framework to repeatedly classify the same parking spaces across successive frames.
+At configurable frame intervals, visual features are extracted and the corresponding graph representation is processed by the GNN. The most recent occupancy predictions are retained between classification updates to reduce computational overhead.
+
+%-------------------------------------------------------------------------
+\section{Experiments}
+%Write the experiments here!
+
+
+\section{Conclusion}
+%Write the conclusion here!
+
+%%%%%%%%% REFERENCES
+\vspace{-0.5em}
+{\small
+\begin{thebibliography}{3}
+\setlength{\itemsep}{0pt}
+\bibitem{amato2017deep} G. Amato et al. Deep learning for decentralized parking lot occupancy detection. \emph{Expert Systems with Applications}, 72:327--334, 2017.
+\bibitem{almeida2015pklot} P. Almeida et al. PKLot: A robust dataset for parking lot classification. \emph{Expert Systems with Applications}, 42(11):4937--4949, 2015.
+\bibitem{sandler2018mobilenetv2} M. Sandler et al. MobileNetV2: Inverted residuals and linear bottlenecks. In \emph{CVPR}, 2018.
+\bibitem{cnrparkext} CNRPark+EXT. A dataset for visual occupancy detection of parking lots. \url{http://cnrpark.it/}.
+\end{thebibliography}
+}
+
+\end{document}
